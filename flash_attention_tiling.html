@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FlashAttention: The Desk Trick (Tiling)</title>
+<style>
+  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { background: #f8fafc; color: #0f172a; margin: 0; padding: 28px; }
+  .wrap { max-width: 960px; margin: 0 auto; }
+  h1 { margin: 0 0 6px; font-size: 26px; }
+  .sub { color: #475569; margin: 0 0 22px; font-size: 15px; }
+  .controls { display: flex; gap: 10px; align-items: center; margin-bottom: 20px; flex-wrap: wrap; }
+  button { background: #2563eb; color: #fff; border: none; padding: 10px 16px; border-radius: 8px; font-size: 14px; font-weight: 600; cursor: pointer; }
+  button:hover { background: #1d4ed8; }
+  button.secondary { background: #e2e8f0; color: #0f172a; }
+  button.secondary:hover { background: #cbd5e1; }
+  .step-badge { background: #dbeafe; color: #1e40af; padding: 6px 12px; border-radius: 999px; font-weight: 600; font-size: 14px; }
+  .grid-two { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  @media (max-width: 760px) { .grid-two { grid-template-columns: 1fr; } }
+  .card { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px; box-shadow: 0 1px 3px rgba(0,0,0,0.04); }
+  .card h2 { margin: 0 0 4px; font-size: 18px; }
+  .tag { display: inline-block; font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 6px; margin-bottom: 12px; }
+  .tag.red { background: #fee2e2; color: #991b1b; }
+  .tag.green { background: #dcfce7; color: #166534; }
+  table { border-collapse: collapse; width: 100%; margin: 10px 0; }
+  th, td { border: 1px solid #cbd5e1; padding: 10px 6px; text-align: center; font-size: 14px; transition: all 0.25s; }
+  th { background: #f1f5f9; color: #334155; font-weight: 600; }
+  td.masked { background: #f8fafc; color: #94a3b8; }
+  td.vram-bad { background: #fee2e2; color: #991b1b; font-weight: 600; }
+  td.active-tile { background: #bfdbfe; color: #1e3a8a; font-weight: 700; border: 2px solid #2563eb; }
+  td.done-tile { background: #ecfdf5; color: #64748b; }
+  td.skipped-tile { background: #f1f5f9; color: #94a3b8; text-decoration: line-through; }
+  .meter { margin-top: 12px; padding: 12px; border-radius: 8px; background: #f8fafc; border: 1px solid #e2e8f0; font-size: 14px; line-height: 1.5; }
+  .meter strong { font-size: 15px; }
+  .explain-box { margin-top: 18px; background: #eff6ff; border-left: 4px solid #2563eb; padding: 14px 16px; border-radius: 6px; font-size: 15px; line-height: 1.5; }
+  .sram-box { margin-top: 12px; padding: 12px; border-radius: 8px; background: #f0fdf4; border: 2px dashed #16a34a; font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>FlashAttention: The Desk Trick (Tiling)</h1>
+  <p class="sub">Click <strong>Next Step</strong> to watch how FlashAttention processes a 4&times;4 sentence in tiny <strong>2&times;2 tiles</strong> on the fast SRAM workbench &mdash; and writes <strong>ZERO</strong> scratch grid to slow VRAM.</p>
+
+  <div class="controls">
+    <button id="prevBtn" class="secondary">&larr; Back</button>
+    <button id="nextBtn">Next Step &rarr;</button>
+    <button id="resetBtn" class="secondary">Reset</button>
+    <span class="step-badge" id="stepLabel">Step 0 / 4</span>
+  </div>
+
+  <div class="grid-two">
+    <!-- Standard Attention -->
+    <div class="card">
+      <h2>Standard Attention</h2>
+      <span class="tag red">Saves ENTIRE N&times;N grid to VRAM</span>
+      <table>
+        <thead>
+          <tr><th>Q \ K</th><th>The</th><th>cat</th><th>sat</th><th>down</th></tr>
+        </thead>
+        <tbody>
+          <tr><th>The</th><td class="vram-bad">3.0</td><td class="vram-bad">&times;</td><td class="vram-bad">&times;</td><td class="vram-bad">&times;</td></tr>
+          <tr><th>cat</th><td class="vram-bad">1.0</td><td class="vram-bad">4.0</td><td class="vram-bad">&times;</td><td class="vram-bad">&times;</td></tr>
+          <tr><th>sat</th><td class="vram-bad">0.5</td><td class="vram-bad">5.0</td><td class="vram-bad">2.0</td><td class="vram-bad">&times;</td></tr>
+          <tr><th>down</th><td class="vram-bad">0.2</td><td class="vram-bad">1.5</td><td class="vram-bad">4.5</td><td class="vram-bad">3.0</td></tr>
+        </tbody>
+      </table>
+      <div class="meter">
+        <div><strong>Scratch grid written to VRAM:</strong> <span style="color:#b91c1c;font-weight:700;">16 cells (100% of N&times;N)</span></div>
+        <div><strong>Slow VRAM round-trips:</strong> 3 full trips (Scores &rarr; Softmax &rarr; &times;V)</div>
+      </div>
+    </div>
+
+    <!-- FlashAttention -->
+    <div class="card">
+      <h2>FlashAttention (2&times;2 Tiles)</h2>
+      <span class="tag green">Scratch grid in VRAM = 0!</span>
+      <table id="flashTable">
+        <thead>
+          <tr><th>Q \ K</th><th>The</th><th>cat</th><th>sat</th><th>down</th></tr>
+        </thead>
+        <tbody>
+          <tr><th>The</th><td data-r="0" data-c="0">3.0</td><td data-r="0" data-c="1">&times;</td><td data-r="0" data-c="2">&times;</td><td data-r="0" data-c="3">&times;</td></tr>
+          <tr><th>cat</th><td data-r="1" data-c="0">1.0</td><td data-r="1" data-c="1">4.0</td><td data-r="1" data-c="2">&times;</td><td data-r="1" data-c="3">&times;</td></tr>
+          <tr><th>sat</th><td data-r="2" data-c="0">0.5</td><td data-r="2" data-c="1">5.0</td><td data-r="2" data-c="2">2.0</td><td data-r="2" data-c="3">&times;</td></tr>
+          <tr><th>down</th><td data-r="3" data-c="0">0.2</td><td data-r="3" data-c="1">1.5</td><td data-r="3" data-c="2">4.5</td><td data-r="3" data-c="3">3.0</td></tr>
+        </tbody>
+      </table>
+      <div class="sram-box" id="sramStatus">
+        <strong>Tiny SRAM Workbench:</strong> Empty (ready to load first 2&times;2 tile).
+      </div>
+      <div class="meter">
+        <div><strong>Scratch grid written to VRAM:</strong> <span style="color:#15803d;font-weight:700;">0 cells!</span></div>
+        <div><strong>Max cells on SRAM desk at once:</strong> 4 cells (one 2&times;2 tile)</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="explain-box" id="explainBox"></div>
+</div>
+
+<script>
+const steps = [
+  {
+    label: "Step 0 / 4: Ready",
+    active: [],
+    done: [],
+    skipped: [],
+    sram: "<strong>Tiny SRAM Workbench:</strong> Empty. Notice Standard Attention on the left already has to allocate all 16 cells in slow VRAM!",
+    explain: "<strong>Start:</strong> Instead of building the whole 4&times;4 grid in slow VRAM, FlashAttention cuts the sentence into tiny <strong>2-word chunks</strong>: Chunk 1 (<code>The, cat</code>) and Chunk 2 (<code>sat, down</code>)."
+  },
+  {
+    label: "Step 1 / 4: Tile (Rows 1-2, Cols 1-2)",
+    active: [[0,0],[0,1],[1,0],[1,1]],
+    done: [],
+    skipped: [],
+    sram: "<strong>On SRAM Desk right now:</strong> Only 4 scores for <code>The, cat</code> looking at <code>The, cat</code>. Compute scores &rarr; Softmax &rarr; mix V &rarr; <strong>throw tile away!</strong>",
+    explain: "<strong>Tile 1:</strong> Load only <code>The, cat</code> onto the fast SRAM workbench. Do ALL 3 steps (Scores, Softmax, &times;V) right there in SRAM without ever writing the 2&times;2 tile to VRAM!"
+  },
+  {
+    label: "Step 2 / 4: Tile (Rows 1-2, Cols 3-4) — SKIPPED!",
+    active: [],
+    done: [[0,0],[0,1],[1,0],[1,1]],
+    skipped: [[0,2],[0,3],[1,2],[1,3]],
+    sram: "<strong>On SRAM Desk right now:</strong> Nothing! All 4 cells are future words (&times;), so FlashAttention <strong>skips this entire tile</strong> (free 2&times; speedup!).",
+    explain: "<strong>Tile 2 Skipped:</strong> <code>The</code> and <code>cat</code> cannot peek at future words <code>sat</code> and <code>down</code>. FlashAttention skips this entire 2&times;2 block &mdash; zero math, zero memory!"
+  },
+  {
+    label: "Step 3 / 4: Tile (Rows 3-4, Cols 1-2)",
+    active: [[2,0],[2,1],[3,0],[3,1]],
+    done: [[0,0],[0,1],[1,0],[1,1]],
+    skipped: [[0,2],[0,3],[1,2],[1,3]],
+    sram: "<strong>On SRAM Desk right now:</strong> <code>sat, down</code> looking at <code>The, cat</code> (4 scores). Save a <strong>temporary running answer</strong> for <code>sat, down</code> &rarr; throw tile away!",
+    explain: "<strong>Tile 3:</strong> Now <code>sat, down</code> look at Chunk 1 (<code>The, cat</code>). FlashAttention computes a temporary answer on SRAM and throws the 4 scores away. (Next, Chunk 2 arrives!)"
+  },
+  {
+    label: "Step 4 / 4: Tile (Rows 3-4, Cols 3-4) — Done!",
+    active: [[2,2],[2,3],[3,2],[3,3]],
+    done: [[0,0],[0,1],[1,0],[1,1],[2,0],[2,1],[3,0],[3,1]],
+    skipped: [[0,2],[0,3],[1,2],[1,3]],
+    sram: "<strong>On SRAM Desk right now:</strong> <code>sat, down</code> looking at <code>sat, down</code>. Update the running answer &rarr; write ONLY the final output vector to VRAM!",
+    explain: "<strong>Tile 4 Complete:</strong> Every word now has its exact final output! Notice the magic: we NEVER built or saved the 4&times;4 grid in VRAM. Only 4 cells ever existed at once on SRAM!<br><em>Next puzzle (Idea 3):</em> When Tile 4 arrives with new scores, how do we update Tile 3's Softmax percentages without going back to Tile 3?"
+  }
+];
+
+let cur = 0;
+function inList(list, r, c) { return list.some(([rr, cc]) => rr === r && cc === c); }
+
+function render() {
+  const s = steps[cur];
+  document.getElementById("stepLabel").textContent = s.label;
+  document.getElementById("sramStatus").innerHTML = s.sram;
+  document.getElementById("explainBox").innerHTML = s.explain;
+  document.querySelectorAll("#flashTable td").forEach(td => {
+    const r = Number(td.dataset.r), c = Number(td.dataset.c);
+    td.className = "";
+    if (inList(s.active, r, c)) td.className = "active-tile";
+    else if (inList(s.skipped, r, c)) td.className = "skipped-tile";
+    else if (inList(s.done, r, c)) td.className = "done-tile";
+    else if (c > r) td.className = "masked";
+  });
+}
+
+document.getElementById("nextBtn").onclick = () => { if (cur < steps.length - 1) { cur++; render(); } };
+document.getElementById("prevBtn").onclick = () => { if (cur > 0) { cur--; render(); } };
+document.getElementById("resetBtn").onclick = () => { cur = 0; render(); };
+render();
+</script>
+</body>
+</html>
