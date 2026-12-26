@@ -21,8 +21,8 @@ Pure-Python **FlashAttention** (Tri Dao, 2022) and a live **NVIDIA A100-40GB** b
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **`4,096`** | `4.27 GB` | **`0.26 GB`** | **`16.5×`** | `23.53 ms` | **`1.55 ms`** | **`15.2×`** |
 | **`8,192`** | `16.57 GB` | **`0.51 GB`** | **`32.5×`** | `83.16 ms` | **`5.65 ms`** | **`14.7×`** |
-| **`16,384`** | 💥 OOM | **`1.01 GB`** | **∞** | — | **`22.31 ms`** | **∞** |
-| **`131,072` (`128K`)** | 💥 OOM | **`8.03 GB`** | **∞** | — | **`1,476.69 ms`** | **∞** |
+| **`16,384`** | OOM | **`1.01 GB`** | **∞** | — | **`22.31 ms`** | **∞** |
+| **`131,072` (`128K`)** | OOM | **`8.03 GB`** | **∞** | — | **`1,476.69 ms`** | **∞** |
 
 - Pure-Python tiled FlashAttention matched Standard Attention across all `6/6` tests to **`2.22e-16`** (machine precision).
 
@@ -30,4 +30,4 @@ Pure-Python **FlashAttention** (Tri Dao, 2022) and a live **NVIDIA A100-40GB** b
 
 ## For Agents
 
-👉 Read **[AGENT_REPLICATE.md](./AGENT_REPLICATE.md)** for exact hardware prerequisites, install commands, local tests, GPU scripts, and file layout.
+Read **[AGENT_REPLICATE.md](./AGENT_REPLICATE.md)** for exact hardware prerequisites, install commands, local tests, GPU scripts, and file layout.
